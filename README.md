@@ -10,10 +10,10 @@ A three-tier desktop application for managing blood bank operations, built with 
 
 ## Key Features
 
-- **Donor Management:** Register new donors and maintain accurate contact, blood type, age, and last donation date records.
-- **Donation Recording & Validation:** Automatically verifies donor eligibility (minimum age requirement and 90-day waiting period since the last donation) before adding new blood units.
-- **Blood Inventory Tracking:** Real-time stock monitoring across all 8 ABO/Rh blood types with automatic low-stock threshold alerts.
-- **Blood Request Processing:** Handles hospital blood requests, checks unit availability, allocates compatible stock, and updates unit statuses.
+- **Donor Management:** Register new donors and maintain accurate contact, blood type, age, weight, and last donation date records.
+- **Donation Recording & Validation:** Automatically verifies donor eligibility (minimum age/weight requirements and 90-day waiting period since the last donation) before adding new blood units with a 35-day shelf life.
+- **Blood Inventory Tracking:** Real-time stock monitoring across all 8 ABO/Rh blood types with automatic low-stock threshold alerts (`< 5` available units).
+- **Blood Request Processing:** Handles hospital blood requests using compatible blood types (FIFO), updating request status (`PENDING`, `PARTIAL`, `FULFILLED`) and unit statuses (`AVAILABLE`, `ISSUED`, `EXPIRED`).
 - **Reports & CSV Export:** Interactive reporting tab displaying filtered records in a Tkinter `Treeview` table with one-click export to `.csv` files.
 - **User Feedback & Alerts:** Clear desktop notifications powered by `tkinter.messagebox` (`showerror`, `showwarning`, and `showinfo`) for validation errors, low-stock warnings, and successful operations.
 
@@ -25,7 +25,7 @@ The application follows a clean **3-Tier Architecture**:
 
 1. **Presentation Layer (UI):** Built with Python's standard **Tkinter** library, providing a tabbed desktop interface (`Treeview` tables, input forms, file save dialogs, and `messagebox` alerts).
 2. **Business Logic Layer (Service):** Handles eligibility rules (e.g., 90-day donation interval), inventory calculations, request allocation, and input validation.
-3. **Data Access Layer (Database):** Uses **SQLite** for lightweight, relational persistence of donors, blood units, and blood requests.
+3. **Data Access Layer (Database):** Uses **SQLite** (`database.py`, `db/schema.sql`, `db/seed.sql`) for lightweight, relational persistence of donors, blood units, and blood requests.
 
 ---
 
@@ -34,10 +34,14 @@ The application follows a clean **3-Tier Architecture**:
 ```text
 Blood_Bank_System/
 ├── app.py                  # Tkinter desktop interface with tabs
+├── models.py               # Domain entities (Donor, BloodUnit, BloodRequest) & ValidationError
 ├── service.py              # Business logic, validation rules, and workflows
 ├── database.py             # SQLite connection and CRUD operations
-├── schema.sql              # Database tables and initial schema definition
 ├── reports.py              # Analytical queries and CSV export helpers
+├── test_console.py         # Console test suite for business rules and workflows
+├── db/                     # SQL schema and seed scripts
+│   ├── schema.sql
+│   └── seed.sql
 ├── diagrams/               # System design and UML/DFD diagrams
 │   ├── use_case_diagram.png
 │   ├── activity_diagram.png
@@ -95,4 +99,4 @@ Blood_Bank_System/
 | 2 | Mohamed Mahmoud Hassan | `@mohamed7-code` | Reports, CSV export, tests, diagrams, README, demo video |
 | 3 | Mohamed Farid | `@mofarid533-rgb` | UI Tier Lead (Tinter UI) |
 | 4 | Mohamed Arabi Farag | `@mohammedaraby2007-cpu` | Database Lead (responsible for building and operating the Data Tier for the SQLite database)|
-| 5 | Mohamed Abdelnaby | `[TODO]` | `[TODO]` |
+| 5 | Mohamed Abdelnaby | `@mohamedabdelnabyatta-beep` | Reports & CSV Export |
