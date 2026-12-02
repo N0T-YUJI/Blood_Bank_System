@@ -1,12 +1,8 @@
 import csv
-import os
 import sqlite3
 from typing import Dict, List, Optional, Sequence
 
 Row = Dict[str, object]
-
-ALL_BLOOD_TYPES = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
-DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "blood_bank.db")
 
 
 def _fetch_all(conn: sqlite3.Connection, sql: str, params: Sequence = ()) -> List[Row]:
@@ -27,19 +23,12 @@ def report_valid_stock_by_blood_type(conn: sqlite3.Connection, today_str: str) -
         WHERE status = 'AVAILABLE'
           AND expiry_date > ?
         GROUP BY blood_type
+        ORDER BY blood_type ASC
     """
-    counts = {blood_type: 0 for blood_type in ALL_BLOOD_TYPES}
-    for row in _fetch_all(conn, sql, (today_str,)):
-        counts[row["blood_type"]] = row["available_units"]
-    return [
-        {"blood_type": blood_type, "available_units": counts[blood_type]}
-        for blood_type in sorted(counts)
-    ]
+    return _fetch_all(conn, sql, (today_str,))
 
 
 def report_expiring_soon(conn: sqlite3.Connection, today_str: str, days: int = 7) -> List[Row]:
-    if days < 0:
-        raise ValueError("days must be non-negative")
     sql = """
         SELECT unit_id,
                blood_type,
@@ -111,7 +100,7 @@ if __name__ == "__main__":
     import sys
     from datetime import date
 
-    db_path = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_DB_PATH
+    db_path = sys.argv[1] if len(sys.argv) > 1 else "lifelink.db"
     today = date.today().strftime("%Y-%m-%d")
 
     connection = sqlite3.connect(db_path)
