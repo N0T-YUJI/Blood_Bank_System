@@ -93,6 +93,6 @@ Blood_Bank_System/
 | :-: | :--- | :--- | :--- |
 | 1 | Mohamed Alaa | `@N0T-YUJI` | Logic (Backend & Integration Lead) |
 | 2 | Mohamed Mahmoud Hassan | `@mohamed7-code` | Reports, CSV export, tests, diagrams, README, demo video |
-| 3 | Mohamed Farid | `@mofarid533-rgb` | `[TODO]` |
+| 3 | Mohamed Farid | `@mofarid533-rgb` | UI Tier Lead (Tinter UI) |
 | 4 | Mohamed Arabi Farag | `@mohammedaraby2007-cpu` | Database Lead (responsible for building and operating the Data Tier for the SQLite database)|
 | 5 | Mohamed Abdelnaby | `[TODO]` | `[TODO]` |
