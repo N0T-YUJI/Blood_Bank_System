@@ -42,3 +42,65 @@ Blood_Bank_System/
     ├── erd.png            # Entity-Relationship Diagram (3 tables, 21 columns)
     ├── dfd.png            # Data Flow Diagram (Level 0 & Level 1)
     └── sequence.png       # Sequence Diagram (Donation & FEFO Request Flows)
+```
+
+---
+
+## Database Schema Overview
+
+1. **`donors`**: `donor_id`, `name`, `age`, `weight`, `blood_type`, `phone`, `last_donation_date`
+2. **`blood_units`**: `unit_id`, `donor_id`, `blood_type`, `collection_date`, `expiry_date`, `status` (`AVAILABLE`, `ISSUED`, `EXPIRED`), `request_id`
+3. **`blood_requests`**: `request_id`, `hospital_name`, `blood_type`, `units_needed`, `units_fulfilled`, `status` (`PENDING`, `PARTIAL`, `FULFILLED`), `request_date`
+
+---
+
+## Setup & Running Instructions
+
+1. **Clone or download the repository:**
+   ```bash
+   git clone [https://github.com/N0T-YUJI/Blood_Bank_System.git](https://github.com/N0T-YUJI/Blood_Bank_System.git)
+   cd Blood_Bank_System
+   ```
+
+2. **Initialize the SQLite database (with sample seed data):**
+   ```bash
+   python -c "import database; database.init_db(with_seed=True)"
+   ```
+
+3. **Run the console test suite:**
+   ```bash
+   python test_console.py
+   ```
+
+4. **Launch the desktop application:**
+   ```bash
+   python app.py
+   ```
+
+---
+
+## System Diagrams
+
+### 3-Tier Architecture
+![Architecture Diagram](diagrams/architecture.png)
+
+### Entity-Relationship Diagram (ERD)
+![ERD](diagrams/erd.png)
+
+### Data Flow Diagram (DFD)
+![DFD](diagrams/dfd.png)
+
+### Sequence Diagram
+![Sequence Diagram](diagrams/sequence.png)
+
+---
+
+## Team Members & Roles
+
+| # | Team Member | GitHub | Module / Responsibility |
+| :- | :--- | :--- | :--- |
+| 1 | **Mohamed Alaa** | [@N0T-YUJI](https://github.com/N0T-YUJI) | Team Lead — Business Logic & Integration (`service.py`, `CONTRACT.md`) |
+| 2 | **Mohamed Arabi Farag** | [@mohammedaraby2007-cpu](https://github.com/mohammedaraby2007-cpu) | Database Layer (`database.py`, `db/schema.sql`, `db/seed.sql`) |
+| 3 | **Mohamed Farid** | [@mofarid533-rgb](https://github.com/mofarid533-rgb) | Desktop GUI (`app.py`) |
+| 4 | **Mohamed Abdelnaby** | [@mohamedabdelnabyatta-beep](https://github.com/mohamedabdelnabyatta-beep) | Analytical Reports & CSV Export (`reports.py`) |
+| 5 | **Mohamed Mahmoud** | [@mohamed7-code](https://github.com/mohamed7-code) | Domain Models, Testing, Diagrams & Documentation (`models.py`, `test_console.py`, `diagrams/`, `README.md`) |
