@@ -27,21 +27,21 @@ The project follows a strict 3-tier architecture (see `CONTRACT.md` for full int
 
 ```text
 Blood_Bank_System/
-├── app.py                 # Tkinter desktop GUI (imports service, reports, models only)
-├── service.py             # Business rules, eligibility checks, auto-expiry, FEFO allocation
-├── reports.py             # Analytical SQL queries & CSV export
-├── database.py            # SQLite connection, schema init, CRUD, atomic transactions
+├── app.py                   # Tkinter desktop GUI (imports service, reports, models only)
+├── service.py               # Business rules, eligibility checks, auto-expiry, FEFO allocation
+├── reports.py               # Analytical SQL queries & CSV export
+├── database.py              # SQLite connection, schema init, CRUD, atomic transactions
 ├── models.py              # Dataclasses (Donor, BloodUnit, BloodRequest) & ValidationError
-├── test_console.py        # Automated console test suite (6 end-to-end tests)
+├── test_console.py          # Automated console test suite (6 end-to-end tests)
 ├── CONTRACT.md            # Team API, schema, and business rules contract
 ├── db/
-│   ├── schema.sql         # Relational schema (donors, blood_units, blood_requests)
-│   └── seed.sql           # Sample initial dataset
+│   ├── schema.sql           # Relational schema (donors, blood_units, blood_requests)
+│   └── seed.sql             # Sample initial dataset
 └── diagrams/
-    ├── architecture.png   # 3-Tier System Architecture Diagram
-    ├── erd.png            # Entity-Relationship Diagram (3 tables, 21 columns)
-    ├── dfd.png            # Data Flow Diagram (Level 0 & Level 1)
-    └── sequence.png       # Sequence Diagram (Donation & FEFO Request Flows)
+    ├── use_case_diagram.png # System Use Case Diagram
+    ├── activity_diagram.png # Donation & Request Activity Diagram
+    ├── dfd_diagram.png      # Data Flow Diagram (Level 0 & Level 1)
+    └── sequence_diagram.png # Sequence Diagram (Donation & FEFO Request Flows)
 ```
 
 ---
@@ -81,17 +81,17 @@ Blood_Bank_System/
 
 ## System Diagrams
 
-### 3-Tier Architecture
-![Architecture Diagram](diagrams/architecture.png)
+### Use Case Diagram
+![Use Case Diagram](diagrams/use_case_diagram.png)
 
-### Entity-Relationship Diagram (ERD)
-![ERD](diagrams/erd.png)
+### Activity Diagram
+![Activity Diagram](diagrams/activity_diagram.png)
 
 ### Data Flow Diagram (DFD)
-![DFD](diagrams/dfd.png)
+![DFD](diagrams/dfd_diagram.png)
 
 ### Sequence Diagram
-![Sequence Diagram](diagrams/sequence.png)
+![Sequence Diagram](diagrams/sequence_diagram.png)
 
 ---
 
