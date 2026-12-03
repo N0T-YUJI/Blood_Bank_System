@@ -1,3 +1,4 @@
+import csv
 from datetime import date, timedelta
 from pathlib import Path
 import inspect
@@ -47,17 +48,43 @@ def setup_clean_db() -> None:
         database.init_db(with_seed=False)
 
 
-def _call_report(fn, conn, today_str: str):
-    params = [
-        p
-        for p in inspect.signature(fn).parameters.values()
-        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    ]
-    if len(params) >= 2:
-        return fn(conn, today_str)
-    if len(params) == 1:
-        return fn(conn)
-    return fn()
+_CONN_PARAM_NAMES = {"conn", "connection"}
+_DATE_PARAM_NAMES = {
+    "today", "today_str", "as_of", "as_of_date", "reference_date", "current_date", "on_date",
+}
+
+
+def _call_report(fn, conn, today_str: str, extra: dict | None = None):
+    """Call a report function according to its parameter NAMES (not their count).
+
+    - conn / connection      -> the open connection
+    - today / today_str ...  -> today's date string
+    - db_path                -> left at its default if it has one, otherwise TEST_DB_PATH
+    - anything in `extra`    -> passed by name if the function accepts it
+    - any other required parameter -> TypeError (we never guess)
+    """
+    extra = extra or {}
+    kwargs = {}
+    for index, (name, p) in enumerate(inspect.signature(fn).parameters.items()):
+        if p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
+            continue
+        if name in _CONN_PARAM_NAMES:
+            kwargs[name] = conn
+        elif name in _DATE_PARAM_NAMES:
+            kwargs[name] = today_str
+        elif name in extra:
+            kwargs[name] = extra[name]
+        elif name == "db_path":
+            if p.default is inspect.Parameter.empty:
+                kwargs[name] = TEST_DB_PATH
+            # else: keep the default, never feed it a date
+        elif index == 0 and p.default is inspect.Parameter.empty:
+            kwargs[name] = conn  # first unknown required param is assumed to be the connection
+        elif p.default is inspect.Parameter.empty:
+            raise TypeError(
+                f"Cannot supply required parameter '{name}' of {fn.__name__}{inspect.signature(fn)}"
+            )
+    return fn(**kwargs)
 
 
 def _extract_group_counts(rows) -> dict[str, int]:
@@ -273,7 +300,7 @@ def test_7_expired_unit_never_issued() -> None:
     assert req.status == "PENDING", f"Expected PENDING, got {req.status}"
     assert req.units_fulfilled == 0, f"Expected units_fulfilled=0, got {req.units_fulfilled}"
     issued_units = service.list_units(blood_type="O+", status="ISSUED")
-    assert len(issued_units) == 0, f"Expected 0 ISSUED units, found {len(issued_units)}"
+    assert len(issued_units) == 0, f"Found {len(issued_units)} ISSUED units, expected 0"
 
 
 def test_8_cooldown_boundary_89_vs_90_days() -> None:
@@ -304,6 +331,127 @@ def test_8_cooldown_boundary_89_vs_90_days() -> None:
     )
 
 
+def test_9_report_expiring_soon() -> None:
+    setup_clean_db()
+
+    today = date.today()
+    today_str = today.isoformat()
+
+    d_old = service.register_donor("Hany Salah", 30, 77.0, "O+", "01077777771")
+    d_new = service.register_donor("Reem Fathy", 28, 60.0, "A+", "01077777772")
+
+    # 30 days ago + 35 shelf life = 5 days left -> should show up as "expiring soon"
+    service.record_donation(
+        d_old.donor_id, collection_date=(today - timedelta(days=30)).isoformat()
+    )
+    # collected today = 35 days left -> must NOT show up
+    service.record_donation(d_new.donor_id, collection_date=today_str)
+
+    window = 7
+    conn = database.get_connection()
+    try:
+        rows = _call_report(
+            reports.report_expiring_soon,
+            conn,
+            today_str,
+            extra={
+                "days": window,
+                "within_days": window,
+                "threshold_days": window,
+                "days_ahead": window,
+            },
+        )
+    finally:
+        conn.close()
+
+    assert len(rows) == 1, f"Expected exactly 1 expiring-soon unit, got {len(rows)}"
+    assert rows[0]["blood_type"] == "O+", f"Expected the O+ unit, got {rows[0]['blood_type']}"
+    assert rows[0]["days_left"] == 5, f"Expected 5 days left, got {rows[0]['days_left']}"
+
+
+def test_10_reports_on_empty_database() -> None:
+    setup_clean_db()
+
+    today_str = date.today().isoformat()
+
+    conn = database.get_connection()
+    try:
+        stock = _extract_group_counts(
+            _call_report(reports.report_valid_stock_by_blood_type, conn, today_str)
+        )
+        assert sum(stock.values()) == 0, f"Expected zero stock on empty DB, got {stock}"
+
+        status_counts = _extract_group_counts(
+            _call_report(reports.report_requests_by_status, conn, today_str)
+        )
+        assert sum(status_counts.values()) == 0, (
+            f"Expected zero requests on empty DB, got {status_counts}"
+        )
+
+        unfulfilled = _call_report(reports.report_unfulfilled_requests, conn, today_str)
+        assert len(unfulfilled) == 0, f"Expected 0 unfulfilled on empty DB, got {len(unfulfilled)}"
+
+        expiring = _call_report(reports.report_expiring_soon, conn, today_str)
+        assert len(expiring) == 0, f"Expected 0 expiring on empty DB, got {len(expiring)}"
+    finally:
+        conn.close()
+
+
+def _read_csv(path: Path) -> tuple[list[str], list[dict]]:
+    # utf-8-sig because export_report_to_csv writes a BOM (so Excel opens it correctly)
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        return list(reader.fieldnames or []), list(reader)
+
+
+def test_11_csv_export_of_report() -> None:
+    setup_clean_db()
+
+    today_str = date.today().isoformat()
+    donor = service.register_donor("Dina Magdy", 27, 59.0, "B+", "01044444441")
+    service.record_donation(donor.donor_id)
+
+    conn = database.get_connection()
+    try:
+        rows = _call_report(reports.report_valid_stock_by_blood_type, conn, today_str)
+    finally:
+        conn.close()
+
+    out_path = TEST_DB_PATH.parent / "stock_report.csv"
+    written = reports.export_report_to_csv(rows, str(out_path))
+    assert written == len(rows), f"Expected return value {len(rows)}, got {written}"
+    assert out_path.exists(), "CSV file was not created"
+
+    header, data = _read_csv(out_path)
+    assert header == ["blood_type", "available_units"], f"Unexpected header: {header}"
+    assert len(data) == len(rows), f"Expected {len(rows)} CSV rows, got {len(data)}"
+
+    by_type = {r["blood_type"]: int(r["available_units"]) for r in data}
+    assert by_type.get("B+") == 1, f"Expected B+ = 1 in CSV, got {by_type}"
+    assert by_type.get("O-") == 0, f"Expected O- = 0 in CSV, got {by_type}"
+
+
+def test_12_csv_export_empty_rows() -> None:
+    setup_clean_db()
+
+    # No rows and no fieldnames -> there is no way to build a header, must raise ValueError
+    bad_path = TEST_DB_PATH.parent / "should_not_exist.csv"
+    try:
+        reports.export_report_to_csv([], str(bad_path))
+        raise AssertionError("Expected ValueError for empty rows without fieldnames")
+    except ValueError:
+        pass
+
+    # No rows but explicit fieldnames -> header-only CSV, returns 0
+    header_only = TEST_DB_PATH.parent / "header_only.csv"
+    written = reports.export_report_to_csv([], str(header_only), fieldnames=["status", "requests_count"])
+    assert written == 0, f"Expected 0 rows written, got {written}"
+
+    header, data = _read_csv(header_only)
+    assert header == ["status", "requests_count"], f"Unexpected header: {header}"
+    assert data == [], f"Expected no data rows, got {data}"
+
+
 def run_all_tests() -> None:
     tests = [
         ("Test 1: Donor Registration & Input Validation", test_1_donor_registration_and_validation),
@@ -314,6 +462,10 @@ def run_all_tests() -> None:
         ("Test 6: Reports & Inventory Expected Values", test_6_reports_with_expected_values),
         ("Test 7: Expired Unit Never Issued", test_7_expired_unit_never_issued),
         ("Test 8: Cooldown Boundary (89 Days vs 90 Days)", test_8_cooldown_boundary_89_vs_90_days),
+        ("Test 9: Report Expiring Soon", test_9_report_expiring_soon),
+        ("Test 10: Reports on Empty Database", test_10_reports_on_empty_database),
+        ("Test 11: CSV Export of a Report", test_11_csv_export_of_report),
+        ("Test 12: CSV Export With Empty Rows", test_12_csv_export_empty_rows),
     ]
 
     print("=" * 62)
@@ -333,7 +485,7 @@ def run_all_tests() -> None:
                     test_fn()
                     print(f"[PASS] {label}")
                     passed += 1
-                except (AssertionError, Exception) as exc:
+                except Exception as exc:
                     print(f"[FAIL] {label} -> {type(exc).__name__}: {exc}")
                     failed += 1
         finally:
@@ -349,4 +501,3 @@ def run_all_tests() -> None:
 
 if __name__ == "__main__":
     run_all_tests()
-    
