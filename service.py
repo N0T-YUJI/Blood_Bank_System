@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import date, timedelta
 import math
+import sqlite3
 
 import database
 from models import BloodRequest, BloodUnit, Donor, ValidationError
@@ -184,15 +185,18 @@ def register_donor(
         valid_last_date = _parse_date(last_donation_date, "last_donation_date").isoformat()
 
     with _open_connection(db_path) as conn:
-        donor_id = database.add_donor(
-            conn,
-            clean_name,
-            valid_age,
-            valid_weight,
-            valid_blood_type,
-            clean_phone,
-            valid_last_date,
-        )
+        try:
+            donor_id = database.add_donor(
+                conn,
+                clean_name,
+                valid_age,
+                valid_weight,
+                valid_blood_type,
+                clean_phone,
+                valid_last_date,
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValidationError(f"Database constraint violation while registering donor: {exc}") from exc
         row = database.get_donor(conn, donor_id)
         return _row_to_donor(row)
 
@@ -221,12 +225,15 @@ def record_donation(
         _validate_donor_weight(donor_row["weight"])
         _validate_cooldown(donor_row["last_donation_date"], col_date)
 
-        unit_id = database.record_donation(
-            conn,
-            valid_donor_id,
-            col_date_iso,
-            expiry_date_iso,
-        )
+        try:
+            unit_id = database.record_donation(
+                conn,
+                valid_donor_id,
+                col_date_iso,
+                expiry_date_iso,
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValidationError(f"Database constraint violation while recording donation: {exc}") from exc
         return BloodUnit(
             unit_id=unit_id,
             donor_id=valid_donor_id,
@@ -253,34 +260,43 @@ def create_and_fulfill_request(
         raise ValidationError("units_needed must be greater than 0.")
 
     req_date_str = _today_str() if request_date is None else request_date
-    req_date_iso = _parse_non_future_date(req_date_str, "request_date").isoformat()
+    parsed_req_date = _parse_non_future_date(req_date_str, "request_date")
+    today = date.today()
+    if parsed_req_date < today:
+        raise ValidationError(
+            f"request_date ({parsed_req_date.isoformat()}) cannot be earlier than today ({today.isoformat()})."
+        )
+    req_date_iso = parsed_req_date.isoformat()
 
     with _open_connection(db_path) as conn:
         database.mark_expired_units(conn, today=req_date_iso)
 
-        request_id = database.add_request(
-            conn,
-            clean_hospital,
-            valid_blood_type,
-            valid_units_needed,
-            req_date_iso,
-        )
-
-        fefo_rows = database.get_available_units_fefo(
-            conn,
-            [valid_blood_type],
-            limit=valid_units_needed,
-            today=req_date_iso,
-        )
-        if fefo_rows:
-            unit_ids = [row["unit_id"] for row in fefo_rows]
-            database.allocate_units_atomic(
+        try:
+            request_id = database.add_request(
                 conn,
-                request_id,
-                unit_ids,
-                compatible_types=[valid_blood_type],
+                clean_hospital,
+                valid_blood_type,
+                valid_units_needed,
+                req_date_iso,
+            )
+
+            fefo_rows = database.get_available_units_fefo(
+                conn,
+                [valid_blood_type],
+                limit=valid_units_needed,
                 today=req_date_iso,
             )
+            if fefo_rows:
+                unit_ids = [row["unit_id"] for row in fefo_rows]
+                database.allocate_units_atomic(
+                    conn,
+                    request_id,
+                    unit_ids,
+                    compatible_types=[valid_blood_type],
+                    today=req_date_iso,
+                )
+        except sqlite3.IntegrityError as exc:
+            raise ValidationError(f"Database constraint violation while processing request: {exc}") from exc
 
         req_row = database.get_request(conn, request_id)
         return _row_to_request(req_row)
