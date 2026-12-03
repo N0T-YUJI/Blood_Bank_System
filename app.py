@@ -1,8 +1,14 @@
 import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import date
-import local_stub as service
-from local_stub import ValidationError
+from models import ValidationError
+
+try:
+    import service
+    DATA_MODE = "database"
+except ImportError:
+    import local_stub as service
+    DATA_MODE = "mock"
 
 BLOOD_TYPES = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 STATUSES = ["AVAILABLE", "ISSUED", "EXPIRED"]
@@ -213,22 +219,25 @@ class StockTab(ttk.Frame):
 
     def refresh(self):
         clear_tree(self.tree)
-        units = service.list_units(blood_type=self.filter_type.get(),
-                                   status=self.filter_status.get())
-        for u in units:
+        blood_type = self.filter_type.get() or None
+        status = self.filter_status.get() or None
+        for u in service.list_units(blood_type=blood_type, status=status):
             self.tree.insert("", "end", values=(u.unit_id, u.blood_type,
                                                 u.collection_date, u.expiry_date,
                                                 u.status,
                                                 u.request_id if u.request_id else "-"))
-        summary = service.get_stock_summary()
+        counts = {blood_type: 0 for blood_type in BLOOD_TYPES}
+        for unit in service.list_units():
+            if unit.status == "AVAILABLE":
+                counts[unit.blood_type] = counts.get(unit.blood_type, 0) + 1
         for blood_type, label in self.count_labels.items():
-            count = summary.get(blood_type, 0)
+            count = counts.get(blood_type, 0)
             label.config(text=f"{blood_type}: {count}",
                          foreground="#b3261e" if count < LOW_STOCK_LIMIT else "#1b5e20")
-        low = service.get_low_stock_alerts(LOW_STOCK_LIMIT)
-        if low:
+        alerts = service.get_low_stock_alerts(LOW_STOCK_LIMIT)
+        if alerts:
             text = f"Low stock alert: less than {LOW_STOCK_LIMIT} available units in " + \
-                   " - ".join(f"{bt} ({count})" for bt, count in low)
+                   " - ".join(f"{a['blood_type']} ({a['available_units']})" for a in alerts)
             self.alert_var.set(text)
             self.alert.config(foreground="#b3261e")
         else:
@@ -238,8 +247,9 @@ class StockTab(ttk.Frame):
 
 class RequestTab(ttk.Frame):
 
-    def __init__(self, parent):
+    def __init__(self, parent, on_change):
         super().__init__(parent, padding=12)
+        self.on_change = on_change
         self.hospital_var = tk.StringVar()
         self.type_var = tk.StringVar()
         self.units_var = tk.StringVar()
@@ -291,8 +301,9 @@ class RequestTab(ttk.Frame):
             messagebox.showerror("Error", "Request date must be in YYYY-MM-DD format")
             return
         try:
-            request = service.process_blood_request(self.hospital_var.get(),
-                                                    self.type_var.get(), needed, day)
+            request = service.create_and_fulfill_request(self.hospital_var.get(),
+                                                         self.type_var.get(),
+                                                         needed, day)
         except ValidationError as e:
             messagebox.showerror("Rejected", str(e))
             return
@@ -301,21 +312,21 @@ class RequestTab(ttk.Frame):
                                     f"{request.units_needed} units issued")
         self.hospital_var.set("")
         self.units_var.set("")
-        self.refresh()
+        self.on_change()
 
 
 class App(tk.Tk):
 
     def __init__(self):
         super().__init__()
-        self.title("LifeLink Blood Bank")
+        self.title("LifeLink Blood Bank (" + DATA_MODE + " data)")
         self.geometry("900x640")
         notebook = ttk.Notebook(self)
         notebook.pack(fill="both", expand=True)
         self.donor = DonorTab(notebook, self.refresh_all)
         self.donation = DonationTab(notebook, self.refresh_all)
         self.stock = StockTab(notebook)
-        self.requests = RequestTab(notebook)
+        self.requests = RequestTab(notebook, self.refresh_after_request)
         notebook.add(self.donor, text="Donors")
         notebook.add(self.donation, text="Record Donation")
         notebook.add(self.stock, text="Stock Board")
@@ -324,6 +335,10 @@ class App(tk.Tk):
     def refresh_all(self):
         self.donor.refresh()
         self.donation.refresh()
+        self.stock.refresh()
+        self.requests.refresh()
+
+    def refresh_after_request(self):
         self.stock.refresh()
         self.requests.refresh()
 
