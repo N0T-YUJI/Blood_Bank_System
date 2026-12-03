@@ -1,18 +1,44 @@
+import re
+import sys
+import traceback
 import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import date
 from models import ValidationError
 
 try:
+    import database
     import service
-    DATA_MODE = "database"
-except ImportError:
-    import local_stub as service
-    DATA_MODE = "mock"
+except ImportError as e:
+    print("Cannot start: failed to import the database or service module.", file=sys.stderr)
+    print("Details:", e, file=sys.stderr)
+    sys.exit(1)
 
 BLOOD_TYPES = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 STATUSES = ["AVAILABLE", "ISSUED", "EXPIRED"]
 LOW_STOCK_LIMIT = 5
+
+
+def report_error(e):
+    traceback.print_exc()
+    messagebox.showerror("Database error",
+                         "The operation failed. Details were printed in the console.")
+
+
+def safe_refresh(*refreshers):
+    try:
+        for refresh in refreshers:
+            refresh()
+    except Exception:
+        traceback.print_exc()
+        messagebox.showerror("Refresh failed",
+                             "Could not load data from the database. "
+                             "Details were printed in the console.")
+
+
+def date_or_none(text):
+    text = text.strip()
+    return text or None
 
 
 def clear_tree(tree):
@@ -20,13 +46,18 @@ def clear_tree(tree):
         tree.delete(item)
 
 
-def build_tree(parent, columns, height=8):
-    tree = ttk.Treeview(parent, columns=[c[0] for c in columns],
+def build_table(parent, columns, height=8):
+    holder = ttk.Frame(parent)
+    tree = ttk.Treeview(holder, columns=[c[0] for c in columns],
                         show="headings", height=height)
     for key, title, width in columns:
         tree.heading(key, text=title)
         tree.column(key, width=width, anchor="center")
-    return tree
+    scroll = ttk.Scrollbar(holder, orient="vertical", command=tree.yview)
+    tree.configure(yscrollcommand=scroll.set)
+    tree.pack(side="left", fill="both", expand=True)
+    scroll.pack(side="right", fill="y")
+    return holder, tree
 
 
 class DonorTab(ttk.Frame):
@@ -49,7 +80,7 @@ class DonorTab(ttk.Frame):
                 ("Blood Type", ttk.Combobox(form, textvariable=self.type_var,
                                             values=BLOOD_TYPES, state="readonly")),
                 ("Phone", ttk.Entry(form, textvariable=self.phone_var)),
-                ("Last Donation (optional)",
+                ("Last Donation (YYYY-MM-DD, optional)",
                  ttk.Entry(form, textvariable=self.last_var))]
         for i, (label, widget) in enumerate(rows):
             ttk.Label(form, text=label).grid(row=i, column=0, sticky="w", pady=4)
@@ -63,9 +94,8 @@ class DonorTab(ttk.Frame):
         columns = (("id", "ID", 50), ("name", "Name", 170), ("age", "Age", 60),
                    ("weight", "Weight", 70), ("type", "Blood Type", 90),
                    ("phone", "Phone", 120), ("last", "Last Donation", 110))
-        self.tree = build_tree(self, columns)
-        self.tree.pack(fill="both", expand=True)
-        self.refresh()
+        self.table, self.tree = build_table(self, columns)
+        self.table.pack(fill="both", expand=True)
 
     def refresh(self):
         clear_tree(self.tree)
@@ -85,19 +115,15 @@ class DonorTab(ttk.Frame):
         if not self.type_var.get():
             messagebox.showerror("Error", "Choose a blood type")
             return
-        last = self.last_var.get().strip()
-        if last:
-            try:
-                date.fromisoformat(last)
-            except ValueError:
-                messagebox.showerror("Error", "Date must be in YYYY-MM-DD format")
-                return
         try:
             service.register_donor(self.name_var.get(), age, weight,
                                    self.type_var.get(), self.phone_var.get(),
-                                   last or None)
+                                   date_or_none(self.last_var.get()))
         except ValidationError as e:
             messagebox.showerror("Rejected", str(e))
+            return
+        except Exception as e:
+            report_error(e)
             return
         messagebox.showinfo("Done", "Donor registered")
         for v in (self.name_var, self.age_var, self.weight_var,
@@ -115,13 +141,14 @@ class DonationTab(ttk.Frame):
         self.date_var = tk.StringVar(value=str(date.today()))
         self.info_var = tk.StringVar(value="No donor selected")
         self.donors = []
+        self.last_search = ""
 
         form = ttk.LabelFrame(self, text="Record Donation", padding=10)
         form.pack(fill="x")
         ttk.Label(form, text="Search by name or phone").grid(row=0, column=0, sticky="w")
         search = ttk.Entry(form, textvariable=self.search_var)
         search.grid(row=0, column=1, sticky="ew", padx=8)
-        search.bind("<KeyRelease>", lambda e: self.refresh())
+        search.bind("<KeyRelease>", self.on_search)
         ttk.Label(form, text="Donation Date (YYYY-MM-DD)").grid(row=1, column=0,
                                                                 sticky="w", pady=4)
         ttk.Entry(form, textvariable=self.date_var).grid(row=1, column=1, sticky="ew",
@@ -133,13 +160,18 @@ class DonationTab(ttk.Frame):
         form.columnconfigure(1, weight=1)
 
         ttk.Label(self, text="Pick a donor from the list").pack(anchor="w", pady=(12, 4))
-        self.listbox = tk.Listbox(self, height=9)
+        self.listbox = tk.Listbox(self, height=9, exportselection=False)
         self.listbox.pack(fill="both", expand=True)
         self.listbox.bind("<<ListboxSelect>>", self.on_select)
-        self.refresh()
+
+    def on_search(self, event=None):
+        word = self.search_var.get().strip().lower()
+        if word != self.last_search:
+            safe_refresh(self.refresh)
 
     def refresh(self):
         word = self.search_var.get().strip().lower()
+        self.last_search = word
         self.donors = [d for d in service.list_donors()
                        if not word or word in d.name.lower() or word in (d.phone or "")]
         self.listbox.delete(0, "end")
@@ -161,16 +193,14 @@ class DonationTab(ttk.Frame):
             messagebox.showerror("Error", "Choose a donor from the list")
             return
         donor = self.donors[picked[0]]
-        day = self.date_var.get().strip()
         try:
-            date.fromisoformat(day)
-        except ValueError:
-            messagebox.showerror("Error", "Donation date must be in YYYY-MM-DD format")
-            return
-        try:
-            unit = service.record_donation(donor.donor_id, day)
+            unit = service.record_donation(donor.donor_id,
+                                           date_or_none(self.date_var.get()))
         except ValidationError as e:
             messagebox.showerror("Rejected", str(e))
+            return
+        except Exception as e:
+            report_error(e)
             return
         messagebox.showinfo("Done", f"Donation recorded. New unit {unit.blood_type} "
                                     f"expires {unit.expiry_date}")
@@ -196,7 +226,7 @@ class StockTab(ttk.Frame):
                                   values=[""] + STATUSES, width=12)
         status_box.pack(side="left", padx=6)
         for box in (type_box, status_box):
-            box.bind("<<ComboboxSelected>>", lambda e: self.refresh())
+            box.bind("<<ComboboxSelected>>", lambda e: safe_refresh(self.refresh))
 
         self.counts = ttk.Frame(self)
         self.counts.pack(fill="x", pady=8)
@@ -213,9 +243,8 @@ class StockTab(ttk.Frame):
                    ("collected", "Collected", 110),
                    ("expiry", "Expiry Date", 110), ("status", "Status", 100),
                    ("request", "Request ID", 90))
-        self.tree = build_tree(self, columns, height=10)
-        self.tree.pack(fill="both", expand=True)
-        self.refresh()
+        self.table, self.tree = build_table(self, columns, height=10)
+        self.table.pack(fill="both", expand=True)
 
     def refresh(self):
         clear_tree(self.tree)
@@ -227,9 +256,8 @@ class StockTab(ttk.Frame):
                                                 u.status,
                                                 u.request_id if u.request_id else "-"))
         counts = {blood_type: 0 for blood_type in BLOOD_TYPES}
-        for unit in service.list_units():
-            if unit.status == "AVAILABLE":
-                counts[unit.blood_type] = counts.get(unit.blood_type, 0) + 1
+        for unit in service.list_units(status="AVAILABLE"):
+            counts[unit.blood_type] = counts.get(unit.blood_type, 0) + 1
         for blood_type, label in self.count_labels.items():
             count = counts.get(blood_type, 0)
             label.config(text=f"{blood_type}: {count}",
@@ -273,9 +301,8 @@ class RequestTab(ttk.Frame):
                    ("type", "Blood Type", 90), ("needed", "Needed", 80),
                    ("fulfilled", "Fulfilled", 80), ("status", "Status", 110),
                    ("date", "Request Date", 110))
-        self.tree = build_tree(self, columns, height=9)
-        self.tree.pack(fill="both", expand=True, pady=(12, 0))
-        self.refresh()
+        self.table, self.tree = build_table(self, columns, height=9)
+        self.table.pack(fill="both", expand=True, pady=(12, 0))
 
     def refresh(self):
         clear_tree(self.tree)
@@ -294,12 +321,19 @@ class RequestTab(ttk.Frame):
         if not self.type_var.get():
             messagebox.showerror("Error", "Choose a blood type")
             return
-        day = self.date_var.get().strip()
-        try:
-            date.fromisoformat(day)
-        except ValueError:
-            messagebox.showerror("Error", "Request date must be in YYYY-MM-DD format")
-            return
+        day = date_or_none(self.date_var.get())
+        if day is not None:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                messagebox.showerror("Error", "Request date must be in YYYY-MM-DD format, for example 2026-12-03")
+                return
+            try:
+                request_day = date.fromisoformat(day)
+            except ValueError:
+                messagebox.showerror("Error", "Request date is not a valid calendar date")
+                return
+            if request_day < date.today():
+                messagebox.showerror("Error", "Request date cannot be in the past")
+                return
         try:
             request = service.create_and_fulfill_request(self.hospital_var.get(),
                                                          self.type_var.get(),
@@ -307,9 +341,26 @@ class RequestTab(ttk.Frame):
         except ValidationError as e:
             messagebox.showerror("Rejected", str(e))
             return
-        messagebox.showinfo("Done", f"Request {request.status}: "
-                                    f"{request.units_fulfilled} of "
-                                    f"{request.units_needed} units issued")
+        except Exception as e:
+            report_error(e)
+            return
+        text = (f"Request {request.status}: {request.units_fulfilled} of "
+                f"{request.units_needed} units issued")
+        try:
+            low = [a for a in service.get_low_stock_alerts(LOW_STOCK_LIMIT)
+                   if a["blood_type"] == request.blood_type]
+        except Exception:
+            traceback.print_exc()
+            low = []
+        if low:
+            text += (f"\n\nLow stock: only {low[0]['available_units']} "
+                     f"{request.blood_type} unit(s) left.")
+        if request.status == "FULFILLED" and not low:
+            messagebox.showinfo("Request fulfilled", text)
+        elif request.status == "FULFILLED":
+            messagebox.showwarning("Fulfilled - low stock", text)
+        else:
+            messagebox.showwarning("Not fully issued", text)
         self.hospital_var.set("")
         self.units_var.set("")
         self.on_change()
@@ -319,7 +370,7 @@ class App(tk.Tk):
 
     def __init__(self):
         super().__init__()
-        self.title("LifeLink Blood Bank (" + DATA_MODE + " data)")
+        self.title("LifeLink Blood Bank (database)")
         self.geometry("900x640")
         notebook = ttk.Notebook(self)
         notebook.pack(fill="both", expand=True)
@@ -331,17 +382,22 @@ class App(tk.Tk):
         notebook.add(self.donation, text="Record Donation")
         notebook.add(self.stock, text="Stock Board")
         notebook.add(self.requests, text="Hospital Requests")
+        self.refresh_all()
 
     def refresh_all(self):
-        self.donor.refresh()
-        self.donation.refresh()
-        self.stock.refresh()
-        self.requests.refresh()
+        safe_refresh(self.donor.refresh, self.donation.refresh,
+                     self.stock.refresh, self.requests.refresh)
 
     def refresh_after_request(self):
-        self.stock.refresh()
-        self.requests.refresh()
+        safe_refresh(self.stock.refresh, self.requests.refresh)
 
 
 if __name__ == "__main__":
+    try:
+        database.init_db(with_seed=False)
+    except Exception as e:
+        print("Cannot start: database initialisation failed.", file=sys.stderr)
+        print("Details:", e, file=sys.stderr)
+        sys.exit(1)
     App().mainloop()
+
