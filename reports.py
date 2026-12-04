@@ -25,6 +25,8 @@ SUPPORTED_REQUEST_STATUSES: tuple[str, ...] = (
     "PARTIAL",
     "PENDING",
 )
+LOW_STOCK_THRESHOLD = 5
+EXPIRY_WARNING_DAYS = 7
 
 
 def _validate_date_str(date_str: Optional[str], field_name: str = "today_str") -> str:
@@ -98,7 +100,7 @@ def report_valid_stock_by_blood_type(
 def report_expiring_soon(
     conn: Optional[sqlite3.Connection] = None,
     today_str: Optional[str] = None,
-    days: int = 7,
+    days: int = EXPIRY_WARNING_DAYS,
 ) -> List[Row]:
     valid_today = _validate_date_str(today_str, "today_str")
     valid_days = _validate_non_negative_int(days, "days")
@@ -119,6 +121,16 @@ def report_expiring_soon(
             sql,
             (valid_today, valid_today, valid_today, f"+{valid_days} days"),
         )
+
+
+def report_low_stock_alerts(
+    conn: Optional[sqlite3.Connection] = None,
+    today_str: Optional[str] = None,
+    threshold: int = LOW_STOCK_THRESHOLD,
+) -> List[Row]:
+    valid_threshold = _validate_non_negative_int(threshold, "threshold")
+    rows = report_valid_stock_by_blood_type(conn, today_str)
+    return [row for row in rows if row["available_units"] < valid_threshold]
 
 
 def report_requests_by_status(conn: Optional[sqlite3.Connection] = None) -> List[Row]:
@@ -192,12 +204,12 @@ def export_report_to_csv(
 if __name__ == "__main__":
     import sys
 
-    db_path = sys.argv[1] if len(sys.argv) > 1 else "lifelink.db"
     today = date.today().strftime("%Y-%m-%d")
 
-    connection = sqlite3.connect(db_path)
+    connection = sqlite3.connect(sys.argv[1]) if len(sys.argv) > 1 else database.get_connection()
     try:
         print(report_valid_stock_by_blood_type(connection, today))
+        print(report_low_stock_alerts(connection, today))
         print(report_expiring_soon(connection, today))
         print(report_requests_by_status(connection))
         print(report_unfulfilled_requests(connection, today))
