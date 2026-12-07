@@ -452,6 +452,29 @@ def test_12_csv_export_empty_rows() -> None:
     assert data == [], f"Expected no data rows, got {data}"
 
 
+def test_13_past_request_date_rejected() -> None:
+    setup_clean_db()
+
+    past_date = (date.today() - timedelta(days=1)).isoformat()
+    before_count = len(service.list_requests())
+
+    try:
+        service.create_and_fulfill_request(
+            hospital_name="Cairo General Hospital",
+            blood_type="O+",
+            units_needed=1,
+            request_date=past_date,
+        )
+        raise AssertionError("Expected ValidationError for past request_date")
+    except ValidationError:
+        pass
+
+    after_count = len(service.list_requests())
+    assert after_count == before_count, (
+        f"Expected request count to remain {before_count}, got {after_count}"
+    )
+
+
 def run_all_tests() -> None:
     tests = [
         ("Test 1: Donor Registration & Input Validation", test_1_donor_registration_and_validation),
@@ -466,6 +489,7 @@ def run_all_tests() -> None:
         ("Test 10: Reports on Empty Database", test_10_reports_on_empty_database),
         ("Test 11: CSV Export of a Report", test_11_csv_export_of_report),
         ("Test 12: CSV Export With Empty Rows", test_12_csv_export_empty_rows),
+        ("Test 13: Past Request Date Rejected", test_13_past_request_date_rejected),
     ]
 
     print("=" * 62)
