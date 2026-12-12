@@ -5,9 +5,9 @@
 - **Strict Import Direction (No Circular Imports):**
   - `models.py` (Owner: Mohamed Mahmoud `@mohamed7-code`): Standard library only (`dataclasses`, `typing`). Defines `Donor`, `BloodUnit`, `BloodRequest`, and `ValidationError`.
   - `database.py`, `schema.sql`, `seed.sql` (Owner: Mohamed Arabi Farag `@mohammedaraby2007-cpu`): Imports `sqlite3` / standard library only. Handles schema init, CRUD, and `BEGIN IMMEDIATE` atomic transactions.
-  - `reports.py` (Owner: Mohamed Abdelnaby `@mohamedabdelnabyatta-beep`): Imports `sqlite3` / `csv`. Analytical SQL queries (`JOIN`, `GROUP BY`) and CSV export.
+  - `reports.py` (Owner: Mohamed Abdelnaby `@mohamedabdelnabyatta-beep`): Imports `database`, `sqlite3`, and `csv`. Read-only analytical SQL queries (`JOIN`, `GROUP BY`) and CSV export.
   - `service.py` (Owner: Mohamed Alaa `@N0T-YUJI`): Imports `models` and `database`. Enforces all business rules, eligibility checks, auto-expiration, and FEFO allocation.
-  - `app.py` (Owner: Mohamed Farid `@mofarid533-rgb`): Imports `service`, `reports`, and `models` ONLY. **Never imports `database.py` or `sqlite3` directly.**
+  - `app.py` (Owner: Mohamed Farid `@mofarid533-rgb`): Uses `service.py` for operations and `reports.py` for analytics. It imports `database.py` only to initialize the schema once at startup; UI actions do not issue database SQL directly.
 
 ---
 
@@ -17,7 +17,7 @@
 | Column | Type | Constraints / Notes |
 | :--- | :--- | :--- |
 | `donor_id` | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` |
-| `full_name` | `TEXT` | `NOT NULL` (non-empty) |
+| `name` | `TEXT` | `NOT NULL` (non-empty); `service.register_donor` accepts this value as `full_name` |
 | `age` | `INTEGER` | `NOT NULL` |
 | `weight` | `REAL` | `NOT NULL` |
 | `blood_type` | `TEXT` | `NOT NULL` — one of: `'A+'`, `'A-'`, `'B+'`, `'B-'`, `'AB+'`, `'AB-'`, `'O+'`, `'O-'` |
@@ -51,7 +51,7 @@
 ## 3. Business Logic Rules (`service.py`)
 1. **Validation (`ValidationError`):**
    - `blood_type` must be in `{"A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"}`.
-   - `full_name`, `phone`, and `hospital_name` must be non-empty strings after `.strip()`.
+   - `register_donor`'s `full_name` argument, `phone`, and `hospital_name` must be non-empty strings after `.strip()`; the donor name is stored in `donors.name`.
    - Dates must follow `YYYY-MM-DD`.
 2. **Donor Eligibility:**
    - `18 <= age <= 65`
@@ -86,3 +86,20 @@
 - `list_requests(status: str | None = None) -> list[BloodRequest]`
 - `get_low_stock_alerts(threshold: int = 5) -> list[dict]`
 - `expire_outdated_units(today_str: str | None = None) -> int`
+
+---
+
+## 5. Reports and CSV Contract (`reports.py`)
+
+All report functions accept an optional `conn=None`. When a connection is supplied, the caller owns it; otherwise the report opens a connection with `database.get_connection()` and closes it. Reports are read-only. Date filters use strict `YYYY-MM-DD` strings, and integer windows/thresholds must be non-negative integers (booleans are invalid).
+
+| Function | Returned fields |
+| :--- | :--- |
+| `report_valid_stock_by_blood_type(conn=None, today_str=None)` | One row per blood type: `blood_type`, `remaining_units`, `consumed_units`, `expired_units`, `total_units`. Past-expiry rows still stored as `AVAILABLE` are counted as expired without changing the database. |
+| `report_low_stock_alerts(conn=None, today_str=None, threshold=5)` | `blood_type`, `available_units`, `threshold` for types whose valid remaining stock is below the threshold. |
+| `report_expiring_soon(conn=None, today_str=None, days=7)` | `unit_id`, `blood_type`, `donor_name`, `donation_date`, `expiry_date`, `days_remaining`. |
+| `report_requests_by_status(conn=None)` | One row for each request status: `status`, `requests_count`, including zero counts. |
+| `report_hospital_consumption(conn=None)` | One row per request: `request_id`, `hospital_name`, `blood_type`, `request_date`, `requested_units`, `consumed_units`, `remaining_units`, `status`. Consumption is derived from linked `blood_units` with status `ISSUED`. |
+| `report_unfulfilled_requests(conn=None, today_str=None)` | Open requests with `request_id`, `hospital_name`, `blood_type`, `units_needed`, `consumed_units`, `units_remaining`, `status`, `request_date`, and `available_same_type`. |
+
+`export_report_to_csv(rows, filepath, fieldnames=None)` writes UTF-8 CSV, creates parent directories, and writes headers for empty reports when `fieldnames` are provided.

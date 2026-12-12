@@ -35,20 +35,67 @@ STATUS_FOREGROUND = {
 }
 
 REPORT_SPECS = {
-    "Valid Stock by Blood Type": {
+    "Inventory by Blood Type": {
         "key": "valid_stock",
-        "fieldnames": ["blood_type", "available_units"],
-        "default_filename": "valid_stock_by_blood_type.csv",
+        "fieldnames": [
+            "blood_type",
+            "remaining_units",
+            "consumed_units",
+            "expired_units",
+            "total_units",
+        ],
+        "default_filename": "inventory_by_blood_type.csv",
     },
     "Expiring Soon Units": {
         "key": "expiring_soon",
-        "fieldnames": ["unit_id", "blood_type", "expiry_date", "days_left"],
+        "fieldnames": [
+            "unit_id",
+            "blood_type",
+            "donor_name",
+            "donation_date",
+            "expiry_date",
+            "days_remaining",
+        ],
         "default_filename": "expiring_soon_units.csv",
     },
     "Hospital Requests by Status": {
         "key": "requests_by_status",
         "fieldnames": ["status", "requests_count"],
         "default_filename": "requests_by_status.csv",
+    },
+    "Hospital Consumption by Request": {
+        "key": "hospital_consumption",
+        "fieldnames": [
+            "request_id",
+            "hospital_name",
+            "blood_type",
+            "request_date",
+            "requested_units",
+            "consumed_units",
+            "remaining_units",
+            "status",
+        ],
+        "default_filename": "hospital_consumption.csv",
+    },
+    "Unfulfilled Hospital Requests": {
+        "key": "unfulfilled_requests",
+        "fieldnames": [
+            "request_id",
+            "hospital_name",
+            "blood_type",
+            "units_needed",
+            "consumed_units",
+            "units_remaining",
+            "status",
+            "request_date",
+            "available_same_type",
+        ],
+        "default_filename": "unfulfilled_hospital_requests.csv",
+    },
+    "Low Stock Alerts": {
+        "key": "low_stock",
+        "fieldnames": ["blood_type", "available_units", "threshold"],
+        "default_filename": "low_stock_alerts.csv",
     },
 }
 
@@ -785,7 +832,7 @@ class ReportsTab(RefreshableTab):
     def __init__(self, parent):
         super().__init__(parent, padding=12)
         self.days_var = tk.StringVar(value="7")
-        self.report_choice_var = tk.StringVar(value="Valid Stock by Blood Type")
+        self.report_choice_var = tk.StringVar(value="Inventory by Blood Type")
         self.expiring_summary_var = tk.StringVar(value="")
 
         toolbar = ttk.LabelFrame(self, text="Export & Refresh Reports", padding=10)
@@ -797,7 +844,7 @@ class ReportsTab(RefreshableTab):
             textvariable=self.report_choice_var,
             values=list(REPORT_SPECS.keys()),
             state="readonly",
-            width=28,
+            width=34,
         )
         self.report_selector.pack(side="left", padx=8)
 
@@ -822,14 +869,17 @@ class ReportsTab(RefreshableTab):
         grid_area.rowconfigure(1, weight=1)
 
         stock_frame = ttk.LabelFrame(
-            grid_area, text="Valid Stock by Blood Type", padding=8
+            grid_area, text="Inventory by Blood Type", padding=8
         )
         stock_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 6), pady=(0, 8))
         stock_cols = (
-            ("blood_type", "Blood Type", 120),
-            ("available_units", "Available Units", 130),
+            ("blood_type", "Blood Type", 80),
+            ("remaining_units", "Remaining", 82),
+            ("consumed_units", "Consumed", 82),
+            ("expired_units", "Expired", 78),
+            ("total_units", "Total", 70),
         )
-        self.stock_table, self.stock_tree = build_table(stock_frame, stock_cols, height=8)
+        self.stock_table, self.stock_tree = build_table(stock_frame, stock_cols, height=6)
         self.stock_table.pack(fill="both", expand=True)
 
         status_frame = ttk.LabelFrame(
@@ -837,18 +887,18 @@ class ReportsTab(RefreshableTab):
         )
         status_frame.grid(row=0, column=1, sticky="nsew", padx=(6, 0), pady=(0, 8))
         status_cols = (
-            ("status", "Status", 140),
-            ("requests_count", "Requests Count", 130),
+            ("status", "Status", 120),
+            ("requests_count", "Requests", 105),
         )
         self.status_table, self.status_tree = build_table(
-            status_frame, status_cols, height=8
+            status_frame, status_cols, height=6
         )
         self.status_table.pack(fill="both", expand=True)
 
         expiring_frame = ttk.LabelFrame(
             grid_area, text="Expiring-Soon Units", padding=8
         )
-        expiring_frame.grid(row=1, column=0, columnspan=2, sticky="nsew")
+        expiring_frame.grid(row=1, column=0, sticky="nsew", padx=(0, 6))
 
         exp_controls = ttk.Frame(expiring_frame)
         exp_controls.pack(fill="x", pady=(0, 6))
@@ -866,15 +916,35 @@ class ReportsTab(RefreshableTab):
         ).pack(side="right")
 
         exp_cols = (
-            ("unit_id", "Unit ID", 80),
-            ("blood_type", "Blood Type", 100),
-            ("expiry_date", "Expiry Date", 140),
-            ("days_left", "Days Left", 100),
+            ("unit_id", "Unit", 48),
+            ("blood_type", "Type", 54),
+            ("donor_name", "Donor", 100),
+            ("donation_date", "Donation", 78),
+            ("expiry_date", "Expiry", 78),
+            ("days_remaining", "Days Left", 72),
         )
         self.expiring_table, self.expiring_tree = build_table(
-            expiring_frame, exp_cols, height=7
+            expiring_frame, exp_cols, height=6
         )
         self.expiring_table.pack(fill="both", expand=True)
+
+        consumption_frame = ttk.LabelFrame(
+            grid_area, text="Hospital Consumption by Request", padding=8
+        )
+        consumption_frame.grid(row=1, column=1, sticky="nsew", padx=(6, 0))
+        consumption_cols = (
+            ("hospital_name", "Hospital", 100),
+            ("blood_type", "Type", 48),
+            ("request_date", "Date", 76),
+            ("requested_units", "Requested", 68),
+            ("consumed_units", "Consumed", 62),
+            ("remaining_units", "Remaining", 68),
+            ("status", "Status", 72),
+        )
+        self.consumption_table, self.consumption_tree = build_table(
+            consumption_frame, consumption_cols, height=6
+        )
+        self.consumption_table.pack(fill="both", expand=True)
 
     def _parse_positive_days(self):
         raw = self.days_var.get().strip()
@@ -901,13 +971,20 @@ class ReportsTab(RefreshableTab):
         stock_rows = reports.report_valid_stock_by_blood_type()
         status_rows = reports.report_requests_by_status()
         expiring_rows = reports.report_expiring_soon(days=days)
+        consumption_rows = reports.report_hospital_consumption()
 
         clear_tree(self.stock_tree)
         for idx, row in enumerate(stock_rows):
             self.stock_tree.insert(
                 "",
                 "end",
-                values=(row["blood_type"], row["available_units"]),
+                values=(
+                    row["blood_type"],
+                    row["remaining_units"],
+                    row["consumed_units"],
+                    row["expired_units"],
+                    row["total_units"],
+                ),
                 tags=row_tags_for(idx),
             )
 
@@ -929,14 +1006,33 @@ class ReportsTab(RefreshableTab):
                 values=(
                     row["unit_id"],
                     row["blood_type"],
+                    row["donor_name"],
+                    row["donation_date"],
                     row["expiry_date"],
-                    row["days_left"],
+                    row["days_remaining"],
                 ),
                 tags=row_tags_for(idx),
             )
         self.expiring_summary_var.set(
             f"{len(expiring_rows)} unit(s) expiring within {days} day(s)"
         )
+
+        clear_tree(self.consumption_tree)
+        for idx, row in enumerate(consumption_rows):
+            self.consumption_tree.insert(
+                "",
+                "end",
+                values=(
+                    row["hospital_name"],
+                    row["blood_type"],
+                    row["request_date"],
+                    row["requested_units"],
+                    row["consumed_units"],
+                    row["remaining_units"],
+                    row["status"],
+                ),
+                tags=row_tags_for(idx, status=row["status"]),
+            )
 
     def on_export_csv(self):
         choice = self.report_choice_var.get()
@@ -960,6 +1056,12 @@ class ReportsTab(RefreshableTab):
                 default_filename = f"expiring_soon_{days}d.csv"
             elif key == "requests_by_status":
                 rows = reports.report_requests_by_status()
+            elif key == "hospital_consumption":
+                rows = reports.report_hospital_consumption()
+            elif key == "unfulfilled_requests":
+                rows = reports.report_unfulfilled_requests()
+            elif key == "low_stock":
+                rows = reports.report_low_stock_alerts()
             else:
                 return
         except Exception as e:

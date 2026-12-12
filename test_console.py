@@ -102,7 +102,14 @@ def _extract_group_counts(rows) -> dict[str, int]:
             val = next(
                 (
                     row_dict[k]
-                    for k in ("count", "valid_units", "available_units", "units", "total")
+                    for k in (
+                        "count",
+                        "valid_units",
+                        "available_units",
+                        "remaining_units",
+                        "units",
+                        "total",
+                    )
                     if k in row_dict
                 ),
                 values[1],
@@ -246,8 +253,8 @@ def test_6_reports_with_expected_values() -> None:
         stock_before = _extract_group_counts(
             _call_report(reports.report_valid_stock_by_blood_type, conn, today_str)
         )
-        assert stock_before.get("O+") == 2, f"Expected O+ = 2, got {stock_before}"
-        assert stock_before.get("B-") == 2, f"Expected B- = 2, got {stock_before}"
+        assert stock_before.get("O+") == 2, f"Expected O+ remaining = 2, got {stock_before}"
+        assert stock_before.get("B-") == 2, f"Expected B- remaining = 2, got {stock_before}"
     finally:
         conn.close()
 
@@ -278,8 +285,13 @@ def test_6_reports_with_expected_values() -> None:
         stock_after = _extract_group_counts(
             _call_report(reports.report_valid_stock_by_blood_type, conn, today_str)
         )
-        assert stock_after.get("O+", 0) == 0, f"Expected O+ = 0, got {stock_after}"
-        assert stock_after.get("B-") == 2, f"Expected B- = 2, got {stock_after}"
+        assert stock_after.get("O+", 0) == 0, f"Expected O+ remaining = 0, got {stock_after}"
+        assert stock_after.get("B-") == 2, f"Expected B- remaining = 2, got {stock_after}"
+        stock_rows = _call_report(reports.report_valid_stock_by_blood_type, conn, today_str)
+        stock_by_type = {row["blood_type"]: row for row in stock_rows}
+        assert stock_by_type["O+"]["consumed_units"] == 2
+        assert stock_by_type["O+"]["total_units"] == 2
+        assert stock_by_type["B-"]["total_units"] == 2
     finally:
         conn.close()
 
@@ -366,7 +378,11 @@ def test_9_report_expiring_soon() -> None:
 
     assert len(rows) == 1, f"Expected exactly 1 expiring-soon unit, got {len(rows)}"
     assert rows[0]["blood_type"] == "O+", f"Expected the O+ unit, got {rows[0]['blood_type']}"
-    assert rows[0]["days_left"] == 5, f"Expected 5 days left, got {rows[0]['days_left']}"
+    assert rows[0]["donor_name"] == "Hany Salah"
+    assert rows[0]["donation_date"] == (today - timedelta(days=30)).isoformat()
+    assert rows[0]["days_remaining"] == 5, (
+        f"Expected 5 days remaining, got {rows[0]['days_remaining']}"
+    )
 
 
 def test_10_reports_on_empty_database() -> None:
@@ -423,10 +439,16 @@ def test_11_csv_export_of_report() -> None:
     assert out_path.exists(), "CSV file was not created"
 
     header, data = _read_csv(out_path)
-    assert header == ["blood_type", "available_units"], f"Unexpected header: {header}"
     assert len(data) == len(rows), f"Expected {len(rows)} CSV rows, got {len(data)}"
 
-    by_type = {r["blood_type"]: int(r["available_units"]) for r in data}
+    assert header == [
+        "blood_type",
+        "remaining_units",
+        "consumed_units",
+        "expired_units",
+        "total_units",
+    ], f"Unexpected header: {header}"
+    by_type = {r["blood_type"]: int(r["remaining_units"]) for r in data}
     assert by_type.get("B+") == 1, f"Expected B+ = 1 in CSV, got {by_type}"
     assert by_type.get("O-") == 0, f"Expected O- = 0 in CSV, got {by_type}"
 
@@ -475,6 +497,103 @@ def test_13_past_request_date_rejected() -> None:
     )
 
 
+def test_14_hospital_consumption_uses_issued_units() -> None:
+    setup_clean_db()
+
+    donor_one = service.register_donor("Nour Adel", 30, 67.0, "O+", "01012345001")
+    donor_two = service.register_donor("Salma Adel", 29, 63.0, "O+", "01012345006")
+    service.record_donation(donor_one.donor_id)
+    service.record_donation(donor_two.donor_id)
+
+    partial = service.create_and_fulfill_request("Cairo Hospital", "O+", 3)
+    pending = service.create_and_fulfill_request("Delta Hospital", "A-", 1)
+    assert partial.status == "PARTIAL"
+    assert pending.status == "PENDING"
+
+    conn = database.get_connection()
+    try:
+        rows = reports.report_hospital_consumption(conn)
+    finally:
+        conn.close()
+
+    by_hospital = {row["hospital_name"]: row for row in rows}
+    assert by_hospital["Cairo Hospital"]["requested_units"] == 3
+    assert by_hospital["Cairo Hospital"]["consumed_units"] == 2
+    assert by_hospital["Cairo Hospital"]["remaining_units"] == 1
+    assert by_hospital["Cairo Hospital"]["status"] == "PARTIAL"
+    assert by_hospital["Delta Hospital"]["consumed_units"] == 0
+    assert by_hospital["Delta Hospital"]["remaining_units"] == 1
+    assert by_hospital["Delta Hospital"]["status"] == "PENDING"
+
+
+def test_15_inventory_report_counts_units_without_mutating() -> None:
+    setup_clean_db()
+
+    donor_a = service.register_donor("A Donor", 30, 67.0, "A+", "01012345002")
+    donor_b = service.register_donor("B Donor", 31, 68.0, "B+", "01012345003")
+    donor_o = service.register_donor("O Donor", 32, 69.0, "O+", "01012345004")
+    service.record_donation(donor_a.donor_id)
+    service.record_donation(donor_b.donor_id)
+    service.create_and_fulfill_request("North Hospital", "B+", 1)
+
+    conn = database.get_connection()
+    try:
+        collection_date = date.today() - timedelta(days=40)
+        expiry_date = collection_date + timedelta(days=35)
+        conn.execute(
+            "INSERT INTO blood_units "
+            "(donor_id, blood_type, collection_date, expiry_date, status) "
+            "VALUES (?, 'O+', ?, ?, 'AVAILABLE')",
+            (donor_o.donor_id, collection_date.isoformat(), expiry_date.isoformat()),
+        )
+        conn.commit()
+
+        rows = reports.report_valid_stock_by_blood_type(conn)
+        by_type = {row["blood_type"]: row for row in rows}
+        assert by_type["A+"] == {
+            "blood_type": "A+",
+            "remaining_units": 1,
+            "consumed_units": 0,
+            "expired_units": 0,
+            "total_units": 1,
+        }
+        assert by_type["B+"]["remaining_units"] == 0
+        assert by_type["B+"]["consumed_units"] == 1
+        assert by_type["B+"]["total_units"] == 1
+        assert by_type["O+"]["expired_units"] == 1
+        assert by_type["O+"]["total_units"] == 1
+
+        stored_status = conn.execute(
+            "SELECT status FROM blood_units WHERE donor_id = ?", (donor_o.donor_id,)
+        ).fetchone()[0]
+        assert stored_status == "AVAILABLE", (
+            "Inventory report must not change the stored status of an expired AVAILABLE unit"
+        )
+    finally:
+        conn.close()
+
+
+def test_16_low_stock_alert_threshold_validation() -> None:
+    setup_clean_db()
+
+    donor = service.register_donor("A Donor", 30, 67.0, "A+", "01012345005")
+    service.record_donation(donor.donor_id)
+
+    alerts = reports.report_low_stock_alerts(threshold=2)
+    by_type = {row["blood_type"]: row for row in alerts}
+    assert by_type["A+"]["available_units"] == 1
+    assert by_type["A-"]["available_units"] == 0
+    assert by_type["A-"]["threshold"] == 2
+    assert reports.report_low_stock_alerts(threshold=0) == []
+
+    for invalid_threshold in (-1, True, 1.5):
+        try:
+            reports.report_low_stock_alerts(threshold=invalid_threshold)
+            raise AssertionError(f"Expected ValidationError for threshold={invalid_threshold!r}")
+        except ValidationError:
+            pass
+
+
 def run_all_tests() -> None:
     tests = [
         ("Test 1: Donor Registration & Input Validation", test_1_donor_registration_and_validation),
@@ -490,6 +609,9 @@ def run_all_tests() -> None:
         ("Test 11: CSV Export of a Report", test_11_csv_export_of_report),
         ("Test 12: CSV Export With Empty Rows", test_12_csv_export_empty_rows),
         ("Test 13: Past Request Date Rejected", test_13_past_request_date_rejected),
+        ("Test 14: Hospital Consumption Report", test_14_hospital_consumption_uses_issued_units),
+        ("Test 15: Inventory Buckets & Read-Only Report", test_15_inventory_report_counts_units_without_mutating),
+        ("Test 16: Low Stock Threshold Validation", test_16_low_stock_alert_threshold_validation),
     ]
 
     print("=" * 62)

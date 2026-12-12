@@ -17,7 +17,7 @@ A three-tier desktop application for managing blood bank operations, built with 
   - `PARTIAL`: Partial stock available (`0 < units_fulfilled < units_needed`).
   - `PENDING`: Zero stock available (`units_fulfilled == 0`; never raises `ValidationError` on low/zero stock).
 - **Low-Stock Alerts:** Flags any blood type with fewer than **5** valid `'AVAILABLE'` units (`threshold = 5`).
-- **Analytical Reports & CSV Export:** Generates SQL reports (`JOIN` / `GROUP BY`) for valid stock by blood type, units expiring soon, requests by status, and unfulfilled requests, with one-click CSV export.
+- **Analytical Reports & CSV Export:** Shows remaining, consumed, expired, and total units by blood type; donor details for units expiring soon; request status totals; and per-hospital consumption and remaining demand. Reports can be exported to CSV.
 
 ---
 
@@ -27,16 +27,17 @@ The project follows a strict 3-tier architecture (see `CONTRACT.md` for full int
 
 ```text
 Blood_Bank_System/
-├── app.py                   # Tkinter desktop GUI (imports service, reports, models only)
+├── app.py                   # Tkinter desktop GUI (initializes database at startup; uses service/reports)
 ├── service.py               # Business rules, eligibility checks, auto-expiry, FEFO allocation
 ├── reports.py               # Analytical SQL queries & CSV export
 ├── database.py              # SQLite connection, schema init, CRUD, atomic transactions
 ├── models.py              # Dataclasses (Donor, BloodUnit, BloodRequest) & ValidationError
-├── test_console.py          # Automated console test suite (6 end-to-end tests)
+├── test_console.py          # Automated console test suite
 ├── CONTRACT.md            # Team API, schema, and business rules contract
 ├── db/
 │   ├── schema.sql           # Relational schema (donors, blood_units, blood_requests)
 │   └── seed.sql             # Sample initial dataset
+├── 09_Blood_Bank_Presentation.pptx # Project presentation deck
 └── diagrams/
     ├── use_case_diagram.png # System Use Case Diagram
     ├── activity_diagram.png # Donation & Request Activity Diagram
@@ -76,6 +77,8 @@ Blood_Bank_System/
    ```bash
    python app.py
    ```
+
+   Add `--demo` to initialize sample records for a demonstration: `python app.py --demo`.
 
 ---
 
