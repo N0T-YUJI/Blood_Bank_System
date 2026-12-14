@@ -17,7 +17,7 @@ A three-tier desktop application for managing blood bank operations, built with 
   - `PARTIAL`: Partial stock available (`0 < units_fulfilled < units_needed`).
   - `PENDING`: Zero stock available (`units_fulfilled == 0`; never raises `ValidationError` on low/zero stock).
 - **Low-Stock Alerts:** Flags any blood type with fewer than **5** valid `'AVAILABLE'` units (`threshold = 5`).
-- **Analytical Reports & CSV Export:** Shows remaining, consumed, expired, and total units by blood type; donor details for units expiring soon; request status totals; and per-hospital consumption and remaining demand. Reports can be exported to CSV.
+- **Analytical Dashboard & CSV Export:** The Reports tab displays inventory by blood type, request totals by status, expiring units, and hospital consumption by request. The CSV selector exports six reports, including unfulfilled hospital requests and low-stock alerts.
 
 ---
 
@@ -31,14 +31,16 @@ Blood_Bank_System/
 ├── service.py               # Business rules, eligibility checks, auto-expiry, FEFO allocation
 ├── reports.py               # Analytical SQL queries & CSV export
 ├── database.py              # SQLite connection, schema init, CRUD, atomic transactions
-├── models.py              # Dataclasses (Donor, BloodUnit, BloodRequest) & ValidationError
+├── models.py                 # Domain classes (Donor, BloodUnit, BloodRequest) & ValidationError
 ├── test_console.py          # Automated console test suite
 ├── CONTRACT.md            # Team API, schema, and business rules contract
 ├── db/
 │   ├── schema.sql           # Relational schema (donors, blood_units, blood_requests)
 │   └── seed.sql             # Sample initial dataset
 ├── 09_Blood_Bank_Presentation.pptx # Project presentation deck
+├── 09_Blood_Bank_Documentation.docx # Complete technical documentation
 └── diagrams/
+    ├── erd_diagram.png       # Database entity-relationship diagram
     ├── use_case_diagram.png # System Use Case Diagram
     ├── activity_diagram.png # Donation & Request Activity Diagram
     ├── dfd_diagram.png      # Data Flow Diagram (Level 0 & Level 1)
@@ -73,6 +75,8 @@ Blood_Bank_System/
    python test_console.py
    ```
 
+   The current console suite contains 16 test scenarios covering donor rules, allocation, reporting, and CSV export.
+
 4. **Launch the desktop application:**
    ```bash
    python app.py
@@ -82,7 +86,17 @@ Blood_Bank_System/
 
 ---
 
+## Project Documentation
+
+- [Complete technical documentation](09_Blood_Bank_Documentation.docx)
+- [Project presentation deck](09_Blood_Bank_Presentation.pptx)
+
+---
+
 ## System Diagrams
+
+### Entity-Relationship Diagram
+![ERD](diagrams/erd_diagram.png)
 
 ### Use Case Diagram
 ![Use Case Diagram](diagrams/use_case_diagram.png)
